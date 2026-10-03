@@ -1,0 +1,79 @@
+import json
+import threading
+
+import httpx
+import pytest
+
+from chess_sdk import Cancelled, InferenceClient, InferenceFailure
+
+POSITION = {"game_id": "g", "attempt_id": "a", "position_version": 7}
+MESSAGES = [{"role": "user", "content": "Choose one move"}]
+
+
+def client(handler):
+    return InferenceClient(token="private-test-token", transport=httpx.MockTransport(handler))
+
+
+def test_entry_identity_candidate_controls_and_completed_result():
+    calls = []
+
+    def handler(request):
+        assert request.headers["authorization"] == "Bearer private-test-token"
+        calls.append(request.method)
+        if request.method == "POST":
+            body = json.loads(request.content)
+            assert body == POSITION | {
+                "messages": MESSAGES,
+                "decoding": "candidate_index",
+                "candidates": ["e2e4", "d2d4"],
+            }
+            return httpx.Response(202, json={"request_id": "r"})
+        return httpx.Response(200, json={"id": "r", "status": "completed", "selected_move": "d2d4"})
+
+    with client(handler) as inference:
+        trace = inference.generate(
+            POSITION, MESSAGES, decoding="candidate_index", candidates=["e2e4", "d2d4"]
+        )
+        assert trace["selected_move"] == "d2d4"
+        with pytest.raises(ValueError):
+            inference.submit(POSITION, MESSAGES, model="different-model")
+    assert calls == ["POST", "GET"]
+
+
+@pytest.mark.parametrize("interrupt", ["cancel", "timeout", "failed"])
+def test_unfinished_requests_are_cancelled_without_fallback(interrupt):
+    methods = []
+    cancel = threading.Event()
+
+    def handler(request):
+        methods.append(request.method)
+        if request.method == "POST":
+            if interrupt == "cancel":
+                cancel.set()
+            return httpx.Response(202, json={"request_id": "r"})
+        if request.method == "DELETE":
+            return httpx.Response(200, json={"status": "cancelled"})
+        return httpx.Response(200, json={"id": "r", "status": "failed", "reason": "invalid_input"})
+
+    expected = {"cancel": Cancelled, "timeout": TimeoutError, "failed": InferenceFailure}[interrupt]
+    with client(handler) as inference, pytest.raises(expected):
+        inference.generate(
+            POSITION, MESSAGES, cancel=cancel, timeout=0 if interrupt == "timeout" else 1
+        )
+    assert "DELETE" in methods
+
+
+def test_stale_admission_race_is_cancelled_but_real_conflict_is_visible():
+    cancel = threading.Event()
+
+    def handler(request):
+        cancel.set()
+        return httpx.Response(409, json={"detail": "Stale observation"})
+
+    with client(handler) as inference, pytest.raises(Cancelled):
+        inference.generate(POSITION, MESSAGES, cancel=cancel)
+    with client(
+        lambda _: httpx.Response(409, json={"detail": "One outstanding request"})
+    ) as inference:
+        with pytest.raises(httpx.HTTPStatusError):
+            inference.generate(POSITION, MESSAGES, cancel=threading.Event())

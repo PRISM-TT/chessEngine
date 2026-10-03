@@ -1,0 +1,6 @@
+{
+  "protocol": "chess.v1",
+  "model_id": "REPLACE_WITH_APPROVED_MODEL_ID",
+  "adapter": null,
+  "harness_config": { "ponder": false }
+}

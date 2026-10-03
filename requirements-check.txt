@@ -1,0 +1,2 @@
+# Local simulator only. This rules library is not a chess engine.
+chess==1.11.2

@@ -1,0 +1,2 @@
+# Add your framework/tool dependencies here, then rebuild the Linux wheelhouse.
+httpx==0.28.1
