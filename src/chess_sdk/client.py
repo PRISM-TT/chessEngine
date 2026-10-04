@@ -72,6 +72,13 @@ class InferenceClient:
                     "Inference budget expired; the chess clock remains authoritative"
                 )
             trace = self.read(request_id)
+            # Polling HTTP can itself consume the remaining budget.
+            if time.monotonic() >= deadline:
+                with contextlib.suppress(httpx.HTTPError):
+                    self.cancel(request_id)
+                raise TimeoutError(
+                    "Inference budget expired; the chess clock remains authoritative"
+                )
             if trace["status"] == "completed":
                 if cancel.is_set():
                     raise Cancelled()
@@ -85,6 +92,7 @@ class InferenceClient:
     def generate(self, position, messages, *, cancel=None, timeout=120, **controls):
         if cancel is not None and cancel.is_set():
             raise Cancelled()
+        started = time.monotonic()
         try:
             request_id = self.submit(position, messages, **controls)
         except httpx.HTTPStatusError as exc:
@@ -93,7 +101,9 @@ class InferenceClient:
                 raise Cancelled() from exc
             raise
         try:
-            return self.wait(request_id, cancel=cancel, timeout=timeout)
+            return self.wait(
+                request_id, cancel=cancel, timeout=timeout - (time.monotonic() - started)
+            )
         except BaseException:
             with contextlib.suppress(httpx.HTTPError):
                 self.cancel(request_id)

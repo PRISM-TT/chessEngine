@@ -77,3 +77,41 @@ def test_stale_admission_race_is_cancelled_but_real_conflict_is_visible():
     ) as inference:
         with pytest.raises(httpx.HTTPStatusError):
             inference.generate(POSITION, MESSAGES, cancel=threading.Event())
+
+
+def test_polling_latency_cannot_return_output_after_budget():
+    import time
+
+    calls = []
+
+    def handle(request):
+        calls.append(request.method)
+        if request.method == "GET":
+            time.sleep(0.03)
+            return httpx.Response(200, json={"id": "request", "status": "completed"})
+        return httpx.Response(200, json={"status": "cancelled"})
+
+    with InferenceClient(token="test", transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(TimeoutError):
+            client.wait("request", timeout=0.01)
+    assert calls == ["GET", "DELETE"]
+
+
+def test_generation_budget_includes_admission_latency():
+    import time
+
+    calls = []
+
+    def handle(request):
+        calls.append(request.method)
+        if request.method == "POST":
+            time.sleep(0.03)
+            return httpx.Response(202, json={"request_id": "request"})
+        return httpx.Response(200, json={"status": "cancelled"})
+
+    position = {"game_id": "g", "attempt_id": "a", "position_version": 0}
+    with InferenceClient(token="test", transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(TimeoutError):
+            client.generate(position, [{"role": "user", "content": "move"}], timeout=0.01)
+    assert "GET" not in calls
+    assert "DELETE" in calls

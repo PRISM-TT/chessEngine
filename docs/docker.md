@@ -126,3 +126,18 @@ artifacts are present at that commit. Do not embed credentials in repository URL
 Changes after capture require a new submission before the published cutoff.
 Organizers build offline and run an immutable image ID after validation. Exact
 adapter limits, source/artifact quotas and the submission cutoff are pending.
+
+
+An optional-adapter manifest has the same contract (use an actual published model ID):
+
+```json
+{
+  "protocol": "chess.v1",
+  "model_id": "REPLACE_WITH_APPROVED_MODEL_ID",
+  "adapter": "assets/adapter",
+  "harness_config": {"ponder": false}
+}
+```
+
+Keep the adapter files in that committed directory; the participant harness does
+not choose a serving alias or load the adapter during evaluation.

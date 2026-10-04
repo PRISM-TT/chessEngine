@@ -54,6 +54,7 @@ there is no need to download a model for these checks.
 | [Process protocol](docs/protocol.md) | Exact stdin/stdout events and move envelope |
 | [Inference API](docs/inference.md) | Authenticated queued generation and move evidence |
 | [Custom agents](docs/custom-agents.md) | Framework freedom and optional Python helper contract |
+| [Personal Stockfish practice](docs/practice.md) | Local agent play, selectable colour/level/clocks and continuous rating |
 | [Docker guide](docs/docker.md) | Offline builds, runtime limits and submission preparation |
 | [JSON Schema](src/chess_sdk/schemas/chess-v1.json) | Machine-readable protocol definitions |
 | [Development settings](rules/development.json) | Provisional values matching the organizer engine |
@@ -66,8 +67,9 @@ optional adapter directory and harness configuration. Replace its model ID with
 an organizer-published ID before submitting your repository and exact commit.
 
 There is one editable starter and no separate example collection. The organizer
-engine lives in a separate repository; this SDK does not provide tournament
-administration or a personal Stockfish/rating service.
+engine lives in `~/Chess`, and the personal Stockfish/rating service lives in
+`~/stockfishAPI`. This SDK includes a practice client and CLI; it does not run
+either organizer service. See [personal practice](docs/practice.md).
 
 ## SDK verification
 

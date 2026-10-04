@@ -19,11 +19,30 @@ def main():
         nargs=argparse.REMAINDER,
         help="Alternate executable and arguments; put this option last",
     )
+    practice = commands.add_parser(
+        "practice", help="Play against the personal Stockfish API using your local agent"
+    )
+    practice.add_argument("--url", default=None)
+    practice.add_argument("--session", help="Reconnect to an existing session")
+    practice.add_argument(
+        "--agent", help="MODULE:CALLABLE taking a session and returning a UCI move"
+    )
+    practice.add_argument(
+        "--colour", "--color", choices=["white", "black", "random"], default="random"
+    )
+    practice.add_argument("--level", type=int, choices=range(1, 11), default=5)
+    practice.add_argument("--white-minutes", type=float, default=10)
+    practice.add_argument("--black-minutes", type=float, default=10)
+    practice.add_argument("--increment", type=float, default=0)
     args = parser.parse_args()
     if args.subcommand == "run":
         from .runner import Harness, load_agent
 
         Harness(load_agent(args.agent)).run()
+    elif args.subcommand == "practice":
+        from .practice import run_practice
+
+        run_practice(args)
     else:
         from .check import check_harness
 

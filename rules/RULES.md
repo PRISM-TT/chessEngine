@@ -82,8 +82,12 @@ capacity; the shared scheduler batches compatible requests and admits teams
 fairly. There is one A40 with 48 GB VRAM in the planned official deployment.
 Final evaluation has a flexible completion window.
 
-Personal Stockfish practice and continuous team ratings are deferred to a
-separate service. This SDK does not promise that service's availability.
+Personal Stockfish practice and continuous team ratings are implemented in the
+separate `~/stockfishAPI` service. Use the SDK's [practice client/CLI](../docs/practice.md)
+with your own local model and a practice team token. Default clocks are 10 minutes
+per side without increment, with selectable colour and levels 1–10. Practice
+ratings are provisional internal scores and do not affect hosted results.
+Event hosting and availability still require organizer deployment.
 
 ## Values awaiting official publication
 
