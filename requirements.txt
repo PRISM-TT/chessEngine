@@ -1,2 +1,3 @@
 # Add your framework/tool dependencies here, then rebuild the Linux wheelhouse.
 httpx==0.28.1
+chess==1.11.2

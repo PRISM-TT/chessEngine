@@ -1,14 +1,18 @@
+import io
 import json
 import re
 import sys
+import threading
 from importlib.resources import files
 from pathlib import Path
 
+import chess
 import pytest
 from jsonschema import Draft202012Validator
 
 from chess_sdk.check import MockGateway, check_harness, initial
 from chess_sdk.protocol import Decision, encode, move_action, resign_action
+from chess_sdk.runner import Context, Harness
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = json.loads(files("chess_sdk").joinpath("schemas/chess-v1.json").read_text())
@@ -71,6 +75,44 @@ def test_undecodable_model_output_has_no_legal_fallback():
     assert decision.uci == "invalid"
     with pytest.raises(ValueError):
         Decision.from_trace({"id": "r", "status": "running"})
+
+
+def test_matching_ponder_work_survives_opponent_move_and_mismatch_cancels():
+    for actual_reply, should_retain in (("e7e5", True), ("d7d5", False)):
+        gateway = MockGateway("white")
+        gateway.board.push_uci("e2e4")
+        old_position = gateway.observation()
+        old_position["side_to_move"] = "black"
+        stop_ponder = threading.Event()
+        harness = Harness(lambda _context: None, stdout=io.BytesIO())
+        init = initial("white")
+        harness.event(init)
+        old_context = Context(
+            init,
+            old_position,
+            None,
+            harness.cancel,
+            0,
+            stop_ponder=stop_ponder,
+            active_ponder=(
+                _fen_after("e2e4", "e7e5"),
+                ("e2e4", "e7e5"),
+            ),
+        )
+        harness.analysis_context = old_context
+
+        gateway.board.push_uci(actual_reply)
+        new_position = gateway.observation()
+        harness.event(new_position)
+        assert stop_ponder.is_set() is should_retain
+        assert old_context.cancel.is_set() is not should_retain
+
+
+def _fen_after(*moves):
+    board = chess.Board()
+    for move in moves:
+        board.push_uci(move)
+    return board.fen()
 
 
 def test_utf8_line_budget_and_nonfinite_numbers():

@@ -23,6 +23,8 @@ class Context:
     cancel: threading.Event
     received_at: float
     last_response: dict | None = None
+    stop_ponder: threading.Event | None = None
+    active_ponder: tuple[str, tuple[str, ...]] | None = None
 
     @property
     def own_turn(self):
@@ -62,6 +64,7 @@ class Harness:
         self.received_at = 0
         self.serial = 0
         self.cancel = threading.Event()
+        self.analysis_context: Context | None = None
         self.closed = self.suspended = False
         self.line_bytes = DEFAULT_LINE_BYTES
 
@@ -81,7 +84,20 @@ class Harness:
             elif kind == "position":
                 if not self.initial:
                     raise ValueError("Position arrived before initialization")
-                self.cancel.set()
+                previous = self.analysis_context
+                can_keep_ponder = bool(
+                    previous
+                    and not previous.own_turn
+                    and previous.active_ponder
+                    and previous.position.get("barrier") == event.get("barrier")
+                    and previous.active_ponder[0] == event.get("fen")
+                    and list(previous.active_ponder[1]) == event.get("moves")
+                )
+                if can_keep_ponder:
+                    assert previous and previous.stop_ponder
+                    previous.stop_ponder.set()
+                else:
+                    self.cancel.set()
                 self.cancel = threading.Event()
                 self.serial += 1
                 self.position = event
@@ -90,6 +106,8 @@ class Harness:
                 self.last_response = event
             elif kind == "suspend":
                 self.cancel.set()
+                if self.analysis_context and self.analysis_context.stop_ponder:
+                    self.analysis_context.stop_ponder.set()
                 self.serial += 1
                 self.suspended = True
             elif kind == "resume":
@@ -99,6 +117,8 @@ class Harness:
             elif kind in ("game_ended", "shutdown"):
                 self.closed = True
                 self.cancel.set()
+                if self.analysis_context and self.analysis_context.stop_ponder:
+                    self.analysis_context.stop_ponder.set()
             else:
                 raise ValueError(f"Unknown organizer event: {kind}")
             self.condition.notify_all()
@@ -134,7 +154,9 @@ class Harness:
                         cancel,
                         self.received_at,
                         copy.deepcopy(self.last_response),
+                        threading.Event(),
                     )
+                    self.analysis_context = context
                 if not context.own_turn and not context.initial.get("harness_config", {}).get(
                     "ponder", False
                 ):
@@ -160,6 +182,9 @@ class Harness:
                 except Exception:
                     traceback.print_exc(file=sys.stderr)
                 completed = serial
+                with self.condition:
+                    if self.analysis_context is context:
+                        self.analysis_context = None
         finally:
             if client:
                 client.close()

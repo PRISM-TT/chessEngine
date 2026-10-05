@@ -33,6 +33,7 @@ ALLOWED_CONTROLS = {
     "target_fen",
     "decoding",
     "candidates",
+    "reasoning_effort",
 }
 
 

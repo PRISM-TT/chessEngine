@@ -31,14 +31,16 @@ separate compatible Linux wheel build or a vendored build toolchain. The script
 fails rather than silently download an incompatible source distribution. For
 non-Python agents, replace this step with your own offline dependency preparation.
 
-The base image must be preloaded on the build machine. During development:
+The `gcc:12-bookworm` builder and Python runtime image must be preloaded on the
+build machine. During development:
 
 ```sh
+docker pull gcc:12-bookworm
 docker pull python:3.12-slim-bookworm
 docker build --network=none --pull=false -t chess-agent .
 ```
 
-The pull is preparation, before the offline build. The template installs packages
+The pulls are preparation, before the offline build. The template installs packages
 with `--no-index --find-links`, never from a live registry. Organizers must publish
 approved parent images/digests and target architecture before official release.
 Replace the template's mutable parent tag with their pinned digest, and test that

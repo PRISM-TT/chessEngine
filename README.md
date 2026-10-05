@@ -26,10 +26,31 @@ chess-sdk check --report reports/check.json
 chess-sdk check --colour black
 ```
 
-Edit [`agent.py`](agent.py). Its `choose(context)` function receives the current
-position, clocks and inference client, and returns a model-backed decision.
-The provided runner handles stdin, correction notifications, stale analysis,
-cancellation and suspension. It runs once per game and retains process memory.
+The starter now contains an adaptive harness: [`agent.py`](agent.py) owns protocol
+strategy and inference evidence, [`search.py`](search.py) streams results from an
+original C++ iterative-deepening alpha-beta search, and the pinned single-header
+rules library lives in [`native/include`](native/include). The native core uses a
+32 MiB transposition table and one search thread. The model chooses every final
+move through the gateway's validated move decoder: ordinary singleton choices
+use UCI, forced mate-in-one choices use a one-item `candidate_index` list so the
+gateway cannot accept a different legal move, and multi-candidate choices use
+`candidate_index`. Candidate comparison and pondering are configurable in
+[`submission.json`](submission.json); candidate reasoning stays disabled until
+paired strength results support enabling it.
+Search, clock and evidence policies are described in
+[`docs/adaptive-harness.md`](docs/adaptive-harness.md).
+
+For the Horizon development gateway, start the `llama-server` binary from
+`/Users/pixel/Downloads/llama.cpp-k2-horizon/build/bin` with `--reasoning auto`.
+The local gateway must use its llama.cpp backend; set
+`harness_config.reasoning_controls` to `false` for a backend without effort
+controls. Hosted entries still call the organizer gateway only. The Docker build
+compiles the C++ core in a separate offline builder stage.
+
+The runner handles stdin, correction notifications, stale analysis, cancellation
+and suspension. Search history is reconstructed from the initial FEN and UCI move
+list so repetition and the fifty-move counter remain in the board state.
+It runs once per game and retains process memory.
 
 The checker starts a temporary local inference gateway with a **fake model**.
 It checks the handshake, off-turn behavior, evidence, correction, pause/resume and

@@ -38,6 +38,7 @@ participant API. The captured entry determines model and adapter identity.
 | `target_fen` | Null for current board, or a valid hypothetical board FEN for pondering |
 | `decoding` | `uci` or `candidate_index` |
 | `candidates` | At most 256 strings; nonempty for candidate-index decoding |
+| `reasoning_effort` | Optional `none`, `low`, `medium`, or `high` for llama.cpp-backed entries |
 
 The serialized request also has a byte cap. Prompt tokens and prompt-plus-output
 context must fit the organizer's published model-specific limits. Character or
@@ -82,6 +83,12 @@ integer indexes the recorded list. The resulting `selected_move` must be legal
 for the actual position. This lets your custom tools propose options while the
 LLM makes the final choice. Missing, out-of-range or unparseable selections yield
 `selected_move:null`; there is no automatic legal fallback.
+
+The development gateway accepts `reasoning_effort` only for llama.cpp-backed
+entries. Other backends should omit it and use their configured serving behavior.
+The harness follows initialization's output-token limit; the requested allowance
+includes both reasoning and the final selection and does not guarantee that a
+selection is returned.
 
 ## Rejections and failures
 

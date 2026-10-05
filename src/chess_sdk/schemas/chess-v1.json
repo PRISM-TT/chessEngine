@@ -619,6 +619,14 @@
           "items": {
             "type": "string"
           }
+        },
+        "reasoning_effort": {
+          "enum": [
+            "none",
+            "low",
+            "medium",
+            "high"
+          ]
         }
       },
       "required": [

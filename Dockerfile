@@ -1,4 +1,11 @@
-# Organizer must preload this parent image. Pin their published digest for final submission.
+# This compiler stage builds the pinned rules/search core without network access.
+FROM gcc:12-bookworm AS native-build
+WORKDIR /src
+COPY native/ /src/native/
+RUN g++ -std=c++17 -O3 -DNDEBUG -I /src/native/include \
+    /src/native/src/search.cpp -o /usr/local/bin/chess-search
+
+# Organizer must preload both parent images. Pin published digests for submission.
 FROM python:3.12-slim-bookworm AS participant
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
 WORKDIR /app
@@ -8,6 +15,8 @@ RUN python -m pip install --no-cache-dir --no-index --find-links=/wheels -r /app
     && rm -rf /wheels
 COPY src/chess_sdk/ /app/chess_sdk/
 COPY agent.py /app/agent.py
+COPY search.py /app/search.py
+COPY --from=native-build /usr/local/bin/chess-search /usr/local/bin/chess-search
 COPY assets/ /app/assets/
 USER 65532:65532
 ENTRYPOINT ["python", "-m", "chess_sdk", "run", "--agent", "agent:choose"]

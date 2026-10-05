@@ -2,5 +2,9 @@
   "protocol": "chess.v1",
   "model_id": "REPLACE_WITH_APPROVED_MODEL_ID",
   "adapter": null,
-  "harness_config": { "ponder": false }
+  "harness_config": {
+    "ponder": true,
+    "reasoning_controls": true,
+    "adaptive_candidate_reasoning": false
+  }
 }

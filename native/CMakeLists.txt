@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+project(chess_search LANGUAGES CXX)
+add_executable(chess-search src/search.cpp)
+target_include_directories(chess-search PRIVATE include)
+target_compile_features(chess-search PRIVATE cxx_std_17)
+target_compile_options(chess-search PRIVATE -O3 -Wall -Wextra -Wpedantic)
