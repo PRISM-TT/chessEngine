@@ -155,6 +155,7 @@ def _request(
 ):
     position = context.position
     max_output = int(context.initial["limits"]["output_tokens"])
+    candidate_index = candidate_index or context.initial.get("harness_config", {}).get("candidate_index_only", False)
     singleton = len(candidates) == 1 and not candidate_index
     controls = {
         "max_tokens": max(1, min(output_tokens, max_output)),
@@ -225,7 +226,7 @@ def _ponder(context):
             continue
         next_board.push(move)
         target = next_board.fen()
-        next_legal = [candidate.uci for candidate in next_board.legal_moves]
+        next_legal = [candidate.uci() for candidate in next_board.legal_moves]
         if not next_legal:
             continue
         # Evaluate candidate replies in the hypothetical resulting position.

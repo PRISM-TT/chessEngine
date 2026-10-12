@@ -58,7 +58,7 @@ through inference and does not substitute a local move if the model fails.
 The organizer's development instructions use this built server and model:
 
 ```sh
-/Users/pixel/Downloads/llama.cpp-k2-horizon/build/bin/llama-server \
+/Users/pixel/Downloads/llama.cpp/build/bin/llama-server \
   -m /Users/pixel/Downloads/K2-Horizon-4B-Q4_K_M.gguf \
   -c 4096 -ngl 99 -np 4 --host 127.0.0.1 --port 8081 \
   --alias horizon-dev --jinja --reasoning auto --temp 0.2 --no-webui

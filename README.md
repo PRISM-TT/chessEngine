@@ -41,7 +41,7 @@ Search, clock and evidence policies are described in
 [`docs/adaptive-harness.md`](docs/adaptive-harness.md).
 
 For the Horizon development gateway, start the `llama-server` binary from
-`/Users/pixel/Downloads/llama.cpp-k2-horizon/build/bin` with `--reasoning auto`.
+`/Users/pixel/Downloads/llama.cpp/build/bin` with `--reasoning auto`.
 The local gateway must use its llama.cpp backend; set
 `harness_config.reasoning_controls` to `false` for a backend without effort
 controls. Hosted entries still call the organizer gateway only. The Docker build

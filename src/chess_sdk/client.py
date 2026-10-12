@@ -1,6 +1,7 @@
 """Queued organizer inference, over the entry-scoped Unix HTTP socket."""
 
 import contextlib
+import logging
 import os
 import threading
 import time
@@ -44,16 +45,34 @@ class InferenceClient:
                 **controls,
             },
         )
+        if response.is_error:
+            try:
+                detail = response.json().get("detail", "No API reason")
+            except (ValueError, AttributeError):
+                detail = "Non-JSON API error"
+            logging.getLogger(__name__).error("Inference API rejection status=%s reason=%s", response.status_code, str(detail)[:2048])
         response.raise_for_status()
         return response.json()["request_id"]
 
     def read(self, request_id):
         response = self.http.get(f"/v1/inference/{request_id}")
+        if response.is_error:
+            try:
+                detail = response.json().get("detail", "No API reason")
+            except (ValueError, AttributeError):
+                detail = "Non-JSON API error"
+            logging.getLogger(__name__).error("Inference API rejection status=%s reason=%s", response.status_code, str(detail)[:2048])
         response.raise_for_status()
         return response.json()
 
     def cancel(self, request_id):
         response = self.http.delete(f"/v1/inference/{request_id}")
+        if response.is_error:
+            try:
+                detail = response.json().get("detail", "No API reason")
+            except (ValueError, AttributeError):
+                detail = "Non-JSON API error"
+            logging.getLogger(__name__).error("Inference API rejection status=%s reason=%s", response.status_code, str(detail)[:2048])
         response.raise_for_status()
         return response.json()
 
