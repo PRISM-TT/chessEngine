@@ -25,10 +25,66 @@ The Python controller asks for a singleton confirmation on forced or clear
 choices. Ordinary singletons use UCI decoding. A proven mate is confirmed through
 a one-item `candidate_index` list, so the gateway maps only index zero to the
 mating move and cannot accept a different legal move. With
-`adaptive_candidate_reasoning: true`, close top choices no more than 30
-centipawns apart are offered as zero-based candidates and decoded by the gateway.
-This remains off by default until paired games establish that it improves
-strength.
+`adaptive_candidate_reasoning: true` (the supplied default), up to three legal
+choices are offered as zero-based candidates and decoded by the gateway. Stable
+quiet positions use a 30-centipawn window; tactical or unstable search results
+use 80 centipawns. A stable lead of at least 80 centipawns, a proven mate or a
+single available choice uses singleton confirmation. Set this flag to `false`
+for paired comparisons against the singleton baseline. Enabling the policy does
+not establish that reasoning improves strength; full paired games are pending.
+
+## Adaptive reasoning
+
+The harness reads the current clock again just before inference. The thinking-token budget depends
+on the number of choices, completed search depth, stability of the best move,
+candidate score gap, whether checks/captures/promotions are available, and the
+measured end-to-end cost of each effort level. It never requests reasoning merely
+to confirm a single candidate. See the shared [reasoning contract](reasoning.md)
+for differences between Horizon's effort formats and other models' on/off modes.
+
+| Situation | Preferred thinking budget and total token cap |
+|---|---|
+| Singleton, proven mate, fewer than 15 seconds, or fewer than 64 permitted output tokens | 0 thinking tokens, up to 16 total tokens |
+| Stable best move with an 80-centipawn lead | 0 thinking tokens, up to 16 total tokens |
+| Multiple choices, uncertain tactical position, search depth at least 3, at least 120 seconds | 224 thinking tokens, up to 256 total tokens |
+| Multiple choices, unstable or close search results, depth at least 2, at least 60 seconds | 96 thinking tokens, up to 128 total tokens |
+| Other multiple-choice positions | 32 thinking tokens, up to 64 total tokens |
+
+The harness chooses its own output ceiling (512 by default, configurable through
+`harness_config.max_tokens`). The organizer advertises no output or reasoning
+ceiling. The preferred budget tier is downgraded until its token cap fits this harness
+preference and its estimated latency fits 80% of the per-request allowance. Estimates begin at
+0.8/1.5/4/8 seconds for none/low/medium/high and learn from real completed
+responses using a 25% margin and a moving average. Timeouts raise the estimate;
+fake checker timings do not calibrate it. These labels describe this harness's
+budget tiers; the request uses `reasoning_budget_tokens` directly. Native thinking
+is preconfigured by the gateway, so the harness does not need a per-model effort
+setting. `harness_config.reasoning_effort` remains an optional advanced override. These are provisional scheduling
+heuristics, not claims of measured latency for every model or GPU.
+
+The allowance reserves delivery time, estimates 18–50 remaining decisions from
+piece count, and spends 40% of that per-decision clock share in quiet positions
+or 65% in tactical positions, capped at 12 seconds. Pondering is capped at 8
+seconds per request and remains cancellable when its predicted position becomes
+obsolete. Under severe clock pressure, a short no-thinking allowance takes
+precedence over the normal allocation. Thinking gets at most `max_tokens - 32`
+tokens, leaving this harness's suggested answer headroom. A total 64/128/256-token cap
+therefore permits at most 32/96/224 thinking tokens.
+
+Early search produces a singleton safety request while search continues. When
+the final completed depth has several plausible choices and time remains, a
+later bounded request compares them. Only a completed valid selection replaces
+the earlier evidence. A failed or timed-out refinement retains the earlier
+completed selection. There is no SDK-chosen move without organizer evidence.
+
+If the early request fails, the safety path retries a constrained selection at
+most twice. Its deadline includes the measured no-thinking request latency plus
+0.75 seconds, with a 1.5-second minimum when the clock permits, and always leaves
+0.2 seconds for delivery. Recovery allows up to 64 total output tokens within the
+participant's configured cap. This prevents reusing the same short per-turn
+allowance after a timeout. Forced moves and the no-completed-search emergency
+path use the same recovery policy. Every recovered move still requires completed,
+current organizer inference evidence.
 
 Clock budgets scale from 6 seconds for quiet openings, 11 seconds for ordinary
 positions, and 19 seconds for tactical positions at a 600-second starting clock.
@@ -47,18 +103,18 @@ request outstanding at a time. Matching work is retained only when the actual
 move history, FEN, attempt and barrier match. Corrections cancel stale work;
 cache entries from another attempt or suspension barrier are discarded.
 
-Reasoning controls are enabled for the supplied llama.cpp development gateway.
-Set `reasoning_controls: false` if a deployment rejects `reasoning_effort`; the
-gateway otherwise chooses its configured default behavior. The harness respects
-the advertised output-token ceiling. An emergency candidate selection also goes
-through inference and does not substitute a local move if the model fails.
+Reasoning controls are enabled when advertised by the captured entry's gateway.
+Set `reasoning_controls: false` to omit them; missing/empty startup capabilities
+also omit them. The gateway otherwise chooses its configured default behavior.
+The harness respects its participant-chosen output budget and the model context
+window. An emergency candidate selection also goes through inference and does not substitute a local move if the model fails.
 
 ## Local K2-Horizon development
 
 The organizer's development instructions use this built server and model:
 
 ```sh
-/Users/pixel/Downloads/llama.cpp/build/bin/llama-server \
+/Users/pixel/Chess/reports/llama-runtime/build/bin/llama-server \
   -m /Users/pixel/Downloads/K2-Horizon-4B-Q4_K_M.gguf \
   -c 4096 -ngl 99 -np 4 --host 127.0.0.1 --port 8081 \
   --alias horizon-dev --jinja --reasoning auto --temp 0.2 --no-webui
@@ -76,4 +132,4 @@ checker exercises selection evidence, off-turn analysis, correction, pause/resum
 and shutdown against a fake model. These checks establish protocol behavior, not
 playing strength. The 10+0 paired comparison of singleton, candidate and pondered
 strategies still needs to be run against a real practice model and evaluator before
-changing the conservative candidate default.
+making claims about the adaptive policy's playing strength.

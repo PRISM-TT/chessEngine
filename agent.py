@@ -11,16 +11,18 @@ from concurrent.futures import Future, ThreadPoolExecutor
 
 import chess
 
-from chess_sdk import Decision
+from chess_sdk import Cancelled, Decision, move_response_format
 from search import NativeSearch, SearchLine
 
 _PONDERED: OrderedDict[tuple, dict] = OrderedDict()
 _CACHE_LOCK = threading.Lock()
 _EFFORT_LATENCY = {"none": 0.8, "low": 1.5, "medium": 4.0, "high": 8.0}
+_LATENCY_SAMPLES: dict[str, int] = {}
 
 
 def _latency_estimate(effort):
-    return _EFFORT_LATENCY.get(effort, 2.0)
+    with _CACHE_LOCK:
+        return _EFFORT_LATENCY.get(effort, 2.0)
 
 
 def _cache_key(position, history):
@@ -38,7 +40,7 @@ def _remember(key, trace, uci, legal):
         trace.get("status") != "completed"
         or trace.get("selected_move") != uci
         or uci not in legal
-        or trace.get("target_fen") is None
+        or trace.get("target_fen") != key[3]
     ):
         return
     with _CACHE_LOCK:
@@ -75,6 +77,13 @@ def _history(position):
     return list(position.get("moves", ()))
 
 
+def _output_budget(context):
+    # This adaptive harness chooses a cap; the organizer imposes no output cap.
+    configured = int(context.initial.get("harness_config", {}).get("max_tokens", 512))
+    legacy_cap = context.initial["limits"].get("output_tokens")
+    return min(configured, legacy_cap) if legacy_cap is not None else configured
+
+
 def _clock_budget(context, tactical):
     position = context.position
     clock = context.remaining_seconds
@@ -100,14 +109,44 @@ def _is_tactical(position):
     return board.is_check() or any(board.is_capture(m) or m.promotion for m in board.legal_moves)
 
 
-def _effort(depth, stability, gap, clock, max_output, multi, *, forced=False, mate=False):
-    if forced or mate or clock < 15 or stability >= 3 and gap >= 80:
+def _effort(depth, stability, gap, clock, max_output, multi, *, forced=False, mate=False,
+            tactical=False, allowance=None):
+    if len(multi) <= 1 or forced or mate or clock < 15 or max_output < 64 or stability >= 3 and gap >= 80:
         return "none", min(16, max_output)
-    if stability < 2 and depth >= 3 and max_output >= 256 and clock >= 120:
-        return "high", min(256, max_output)
-    if stability < 2 and depth >= 2 and max_output >= 128 and clock >= 60:
-        return "medium", min(128, max_output)
-    return "low", min(64, max_output)
+    allowance = max(0.05, clock - 1.0) if allowance is None else allowance
+    uncertain = stability < 2 or gap <= 30
+    preferred = "high" if uncertain and tactical and depth >= 3 and clock >= 120 else (
+        "medium" if uncertain and depth >= 2 and clock >= 60 else "low"
+    )
+    levels = ["none", "low", "medium", "high"]
+    for effort in reversed(levels[: levels.index(preferred) + 1]):
+        tokens = {"none": 16, "low": 64, "medium": 128, "high": 256}[effort]
+        if effort == "none" or tokens <= max_output and _latency_estimate(effort) <= allowance * 0.8:
+            return effort, min(tokens, max_output)
+    return "none", min(16, max_output)
+
+
+def _inference_allowance(context, tactical=False, *, off_turn=False):
+    clock = context.remaining_seconds
+    board = chess.Board(context.position["fen"])
+    # Fewer pieces generally mean fewer decisions remain; preserve a clock reserve.
+    pieces = len(board.piece_map())
+    turns = max(18, min(50, pieces + 18))
+    share = 0.65 if tactical else 0.4
+    allowance = min(12.0, clock / turns * share, max(0.05, clock - 1.0))
+    if clock < 15:
+        allowance = min(max(0.05, clock - 0.2), max(0.5, _latency_estimate("none") * 1.2))
+    if off_turn:
+        allowance = min(8.0, max(0.25, allowance))
+    return max(0.05, allowance)
+
+
+def _select_candidates(line, legal, *, enabled, tactical=False):
+    if not enabled or line.score >= 29000 or line.stable_depths >= 3 and line.gap >= 80:
+        return [line.best]
+    margin = 80 if tactical or line.stable_depths < 2 else 30
+    choices = [c.uci for c in line.candidates if c.uci in legal and line.score - c.score <= margin]
+    return list(dict.fromkeys([line.best, *choices]))[:3]
 
 
 def _format_prompt(position, candidates, lines, *, off_turn=False, candidate_index=False):
@@ -130,7 +169,8 @@ def _format_prompt(position, candidates, lines, *, off_turn=False, candidate_ind
                     "and no other text."
                     if len(candidates) == 1 and not candidate_index
                     else "Select the best chess move from the ordered candidate list. "
-                    "Reply with exactly one zero-based integer index and no other text."
+                    "Compare the candidates in your native thinking section when enabled. "
+                    "Your final answer must be exactly one zero-based integer index."
                 )
             ),
         },
@@ -152,41 +192,109 @@ def _format_prompt(position, candidates, lines, *, off_turn=False, candidate_ind
 def _request(
     context, candidates, lines, effort, output_tokens, *, target_fen=None, off_turn=False,
     display_position=None, candidate_index=False,
+    analysis=None,
+    recovery=False,
 ):
     position = context.position
-    max_output = int(context.initial["limits"]["output_tokens"])
+    max_output = _output_budget(context)
     candidate_index = candidate_index or context.initial.get("harness_config", {}).get("candidate_index_only", False)
     singleton = len(candidates) == 1 and not candidate_index
     controls = {
         "max_tokens": max(1, min(output_tokens, max_output)),
         "temperature": 0,
         "decoding": "uci" if singleton else "candidate_index",
-        "candidates": [] if singleton else list(candidates),
+        "candidates": list(candidates),
     }
+    controls["response_format"] = move_response_format(candidates, decoding=controls["decoding"])
     config = context.initial.get("harness_config", {})
-    if config.get("reasoning_controls", True):
-        controls["reasoning_effort"] = effort
+    tactical = _is_tactical(display_position or position)
+    allowance = _inference_allowance(context, tactical, off_turn=off_turn)
+    if recovery:
+        # A safety retry must fit actual request latency, including admission and
+        # polling. Reusing a short clock share caused repeated timeouts and silence.
+        allowance = min(
+            max(0.05, context.remaining_seconds - 0.2),
+            max(allowance, 1.5, _latency_estimate("none") + 0.75),
+        )
+    if analysis is not None:
+        effort, output_tokens = _effort(
+            analysis.depth, analysis.stable_depths, analysis.gap, context.remaining_seconds,
+            max_output, candidates, mate=analysis.score >= 29000, tactical=tactical,
+            allowance=allowance,
+        )
+        controls["max_tokens"] = max(1, min(output_tokens, max_output))
+    elif len(candidates) == 1 or context.remaining_seconds < 15:
+        effort = "none"
+        if not recovery:
+            controls["max_tokens"] = min(16, controls["max_tokens"])
+    supported = context.initial.get("inference", {}).get("reasoning_efforts", [])
+    if config.get("reasoning_controls", True) and effort in supported:
+        reserve = context.initial["inference"].get("answer_token_reserve", 32)
+        controls["reasoning_budget_tokens"] = (
+            max(0, controls["max_tokens"] - reserve) if effort != "none" else 0
+        )
+        native_effort = config.get("reasoning_effort")
+        if native_effort is not None:
+            if native_effort not in supported:
+                raise ValueError("Unsupported native reasoning_effort in harness_config")
+            controls["reasoning_effort"] = native_effort
+    else:
+        effort = "none"
     if target_fen:
         controls["target_fen"] = target_fen
-    allowance = context.remaining_seconds if context.own_turn else 120.0
     started = time.monotonic()
-    trace = context.inference.generate(
-        position,
-        _format_prompt(
-            display_position or position,
-            candidates,
-            lines,
-            off_turn=off_turn,
-            candidate_index=candidate_index,
-        ),
-        cancel=context.cancel,
-        timeout=max(0.05, allowance - (0.75 if context.own_turn else 0.0)),
-        **controls,
-    )
+    try:
+        trace = context.inference.generate(
+            position,
+            _format_prompt(
+                display_position or position,
+                candidates,
+                lines,
+                off_turn=off_turn,
+                candidate_index=candidate_index,
+            ),
+            cancel=context.cancel,
+            timeout=allowance,
+            **controls,
+        )
+    except TimeoutError:
+        with _CACHE_LOCK:
+            _EFFORT_LATENCY[effort] = max(_EFFORT_LATENCY[effort], (time.monotonic() - started) * 1.25)
+        raise
     observed = time.monotonic() - started
-    _EFFORT_LATENCY[effort] = max(_latency_estimate(effort), observed * 1.25)
+    effective = "none" if trace.get("effective_reasoning_budget_tokens") == 0 else effort
+    if trace.get("usage") and not trace["usage"].get("estimated", False):
+        with _CACHE_LOCK:
+            samples = _LATENCY_SAMPLES.get(effective, 0)
+            estimate = observed * 1.25
+            _EFFORT_LATENCY[effective] = estimate if not samples else (
+                _EFFORT_LATENCY[effective] * 0.7 + estimate * 0.3
+            )
+            _LATENCY_SAMPLES[effective] = samples + 1
     # Completed raw output and usage remain in the gateway's immutable trace.
     return trace
+
+
+def _recover_selection(context, candidates, lines, max_output, *, candidate_index=False):
+    legal = {move.uci() for move in chess.Board(context.position["fen"]).legal_moves}
+    for _ in range(2):
+        context.check_cancelled()
+        if context.remaining_seconds <= 0.25:
+            break
+        try:
+            trace = _request(
+                context, candidates, lines, "none", min(64, max_output),
+                candidate_index=candidate_index, recovery=True,
+            )
+        except TimeoutError:
+            # _request raises the measured latency estimate before another retry.
+            continue
+        if (
+            _trace_valid(trace, context.position, legal, context.initial["entry_id"])
+            and trace.get("selected_move") in candidates
+        ):
+            return trace
+    raise TimeoutError("No completed valid model selection during clock-bounded recovery")
 
 
 def _search(context, budget_seconds, max_depth=32):
@@ -245,14 +353,17 @@ def _ponder(context):
         best = deeper_lines[-1] if deeper_lines else None
         candidates = [best.best] if best and best.best in next_legal else [next_legal[0]]
         # Keep native deterministic output order and compare more options only when enabled.
-        if context.initial.get("harness_config", {}).get("adaptive_candidate_reasoning", False) and best:
-            candidates = [c.uci for c in best.candidates if c.uci in next_legal][:3] or candidates
         if best:
-            effort, tokens = _effort(best.depth, best.stable_depths, best.gap, 120.0,
-                                     int(context.initial["limits"]["output_tokens"]), candidates,
+            candidates = _select_candidates(
+                best, set(next_legal), enabled=context.initial.get("harness_config", {}).get("adaptive_candidate_reasoning", True),
+                tactical=_is_tactical(hypothetical),
+            )
+        if best:
+            effort, tokens = _effort(best.depth, best.stable_depths, best.gap, context.remaining_seconds,
+                                     _output_budget(context), candidates,
                                      forced=len(next_legal) == 1, mate=best.score >= 29000)
         else:
-            effort, tokens = "none", min(16, int(context.initial["limits"]["output_tokens"]))
+            effort, tokens = "none", min(16, _output_budget(context))
         context.active_ponder = (target, tuple(history + [opponent_reply]))
         try:
             trace = _request(
@@ -264,10 +375,17 @@ def _ponder(context):
                 target_fen=target,
                 off_turn=True,
                 display_position=hypothetical,
+                analysis=best,
             )
+        except Cancelled:
+            raise
+        except TimeoutError:
+            # Pondering is optional; leave the current observation intact and
+            # allow the next own-turn event to start fresh analysis.
+            return None
         finally:
             context.active_ponder = None
-        key = _cache_key(position, history + [opponent_reply])
+        key = _cache_key(hypothetical, history + [opponent_reply])
         _remember(key, trace, trace.get("selected_move"), set(next_legal))
         if context.stop_ponder and context.stop_ponder.is_set():
             return None
@@ -294,11 +412,11 @@ def choose(context):
     if _trace_valid(trace, position, legal, context.initial["entry_id"]):
         return Decision.from_trace(trace)
 
-    max_output = int(context.initial["limits"]["output_tokens"])
+    max_output = _output_budget(context)
     remaining = context.remaining_seconds
     if len(legal) == 1:
         forced_move = next(iter(legal))
-        trace = _request(context, [forced_move], (), "none", min(16, max_output))
+        trace = _recover_selection(context, [forced_move], (), max_output)
         if _trace_valid(trace, position, legal, context.initial["entry_id"]):
             return Decision.from_trace(trace)
         raise RuntimeError("The model did not complete the forced legal selection")
@@ -354,26 +472,16 @@ def choose(context):
         if not emergency_candidates or context.remaining_seconds <= 0.8:
             pool.shutdown(wait=False, cancel_futures=True)
             raise RuntimeError("Native search produced no completed depth before the clock deadline")
-        trace = _request(
-            context,
-            emergency_candidates,
-            (),
-            "none",
-            min(16, max_output),
-        )
+        trace = _recover_selection(context, emergency_candidates, (), max_output)
         pool.shutdown(wait=False, cancel_futures=True)
         if _trace_valid(trace, position, legal, context.initial["entry_id"]):
             return Decision.from_trace(trace)
         raise RuntimeError("The model did not complete an emergency legal selection")
 
     candidate_reasoning = bool(
-        context.initial.get("harness_config", {}).get("adaptive_candidate_reasoning", False)
+        context.initial.get("harness_config", {}).get("adaptive_candidate_reasoning", True)
     )
-    if candidate_reasoning and latest.gap <= 30:
-        candidates = [candidate.uci for candidate in latest.candidates if latest.score - candidate.score <= 30][:3]
-    else:
-        # Keep singleton confirmation as the default until paired results support candidates.
-        candidates = [latest.best]
+    candidates = _select_candidates(latest, legal, enabled=candidate_reasoning, tactical=tactical)
 
     if future is None:
         effort, tokens = _effort(
@@ -388,6 +496,7 @@ def choose(context):
             effort,
             tokens,
             candidate_index=latest.score >= 29000,
+            analysis=latest,
         )
     else:
         # The early request may reference a shallower move. Preserve it as a valid decision;
@@ -403,6 +512,10 @@ def choose(context):
         context.check_cancelled()
         try:
             candidate_trace = future_obj.result()
+        except TimeoutError:
+            return None
+        except Cancelled:
+            raise
         except Exception as exc:
             print(f"inference request failed: {exc}", file=sys.stderr, flush=True)
             return None
@@ -426,14 +539,12 @@ def choose(context):
         and not desired_matches
         and (latest.best != trace.get("selected_move") or len(candidates) > 1)
     )
-    if needs_updated_selection and context.remaining_seconds > _latency_estimate(
-        _effort(latest.depth, latest.stable_depths, latest.gap, remaining, max_output, candidates)[0]
-    ) + 0.75:
+    effort, tokens = _effort(
+        latest.depth, latest.stable_depths, latest.gap, context.remaining_seconds, max_output, candidates,
+        mate=latest.score >= 29000, tactical=tactical, allowance=_inference_allowance(context, tactical),
+    )
+    if needs_updated_selection and context.remaining_seconds > _latency_estimate(effort) + 0.75:
         # Replace earlier evidence only with another completed model selection.
-        effort, tokens = _effort(
-            latest.depth, latest.stable_depths, latest.gap, remaining, max_output, candidates,
-            forced=len(legal) == 1, mate=latest.score >= 29000,
-        )
         next_future = pool.submit(
             _request,
             context,
@@ -442,6 +553,7 @@ def choose(context):
             effort,
             tokens,
             candidate_index=latest.score >= 29000,
+            analysis=latest,
         )
         newer = get_valid(next_future, deadline)
         if newer:
@@ -453,12 +565,8 @@ def choose(context):
 
     # If early output was truncated/invalid, use the remaining clock for a minimal selection.
     if future.done() and context.remaining_seconds > 1.1:
-        trace = _request(
-            context,
-            [latest.best],
-            latest.candidates,
-            "none",
-            min(16, max_output),
+        trace = _recover_selection(
+            context, [latest.best], latest.candidates, max_output,
             candidate_index=latest.score >= 29000,
         )
         if (
@@ -466,4 +574,4 @@ def choose(context):
             and trace.get("selected_move") == latest.best
         ):
             return Decision.from_trace(trace)
-    raise RuntimeError("No completed valid model selection before the clock deadline")
+    raise TimeoutError("No completed valid model selection before the clock deadline")

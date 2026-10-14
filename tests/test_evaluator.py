@@ -101,6 +101,7 @@ def test_organizer_evaluator_accepts_sdk_and_preserves_pause(tmp_path):
                     assert trace["status"] == "completed"
                     assert trace["selected_move"] == move["uci"]
                     assert trace["barrier"] == 1
+                traces = [t for t in tx.all("inference") if t["game"] == gid]
             assert all(not s.logs for s in sessions.values()), [
                 s.logs.decode() for s in sessions.values()
             ]
@@ -113,6 +114,13 @@ def test_organizer_evaluator_accepts_sdk_and_preserves_pause(tmp_path):
                 "result": record["result"],
                 "reason": record["reason"],
                 "official_approval": False,
+                "model_revision": settings.models[model_id].revision,
+                "runtime_version": settings.models[model_id].runtime_version,
+                "inference_requests": len(traces),
+                "reasoning_responses": sum(bool((t.get("reasoning_content") or "").strip()) for t in traces),
+                "thinking_budgets": sorted({t["effective_reasoning_budget_tokens"] for t in traces}),
+                "failed_requests": sum(t["status"] == "failed" for t in traces),
+                "invalid_selections": sum(t.get("selection_status") == "invalid" for t in traces),
             }
             destination = ROOT / "reports" / f"evaluator-{model_id}.json"
             destination.parent.mkdir(exist_ok=True)

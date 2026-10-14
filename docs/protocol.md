@@ -18,7 +18,7 @@ participant interfaces.
 The first input is `initialize`, before chess clocks start:
 
 ```json
-{"type":"initialize","protocol":"chess.v1","game_id":"game-1","attempt_id":"attempt-1","entry_id":"entry-white","colour":"white","harness_config":{"ponder":false},"limits":{"message_bytes":65536,"output_tokens":128,"invalid_limit":3},"inference":{"transport":"http-unix","path":"/v1/inference"}}
+{"type":"initialize","protocol":"chess.v1","game_id":"game-1","attempt_id":"attempt-1","entry_id":"entry-white","colour":"white","harness_config":{"ponder":false},"limits":{"message_bytes":65536,"output_tokens":null,"context_tokens":4096,"invalid_limit":3},"inference":{"transport":"http-unix","path":"/v1/inference"}}
 ```
 
 Reply once, promptly:
@@ -28,10 +28,17 @@ Reply once, promptly:
 ```
 
 `entry_id` identifies you, `colour` is `white` or `black`. `harness_config` is your
-captured manifest configuration; its keys are yours to define. Limits are set by
-the organizer. Socket path and credential arrive in the environment, not this
+captured manifest configuration; its keys are yours to define. Transport and execution limits are set by
+the organizer. `limits.output_tokens: null` means there is no organizer output
+ceiling; participants choose their own generation and reasoning budgets.
+`limits.context_tokens` reports the captured model's physical context window. Socket path and credential arrive in the environment, not this
 message. The development startup allowance is 15 seconds. Your process starts
 fresh for another game, including Armageddon.
+
+`inference` may also contain `reasoning_efforts` (supported values) and
+`answer_token_reserve` (suggested headroom, currently 32). An empty or absent effort list means omit
+reasoning controls. These describe the captured entry's backend, not permission
+to select another model. See [structured moves and reasoning](reasoning.md).
 
 ## Full position observations
 
@@ -40,7 +47,7 @@ whose action is rejected also receives a fresh observation, potentially with the
 **same** position version. Treat each observation as an analysis boundary.
 
 ```json
-{"type":"position","protocol":"chess.v1","game_id":"game-1","attempt_id":"attempt-1","position_version":0,"decision_id":"attempt-1:0","initial_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","moves":[],"fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","side_to_move":"white","white":"entry-white","black":"entry-black","status":"running","clock":{"white":180.0,"black":180.0},"increment":2.0,"result":null,"reason":null,"barrier":0,"legal_moves":["g1h3","g1f3","b1c3","b1a3","h2h3","g2g3","f2f3","e2e3","d2d3","c2c3","b2b3","a2a3","h2h4","g2g4","f2f4","e2e4","d2d4","c2c4","b2b4","a2a4"]}
+{"type":"position","protocol":"chess.v1","game_id":"game-1","attempt_id":"attempt-1","position_version":0,"decision_id":"attempt-1:0","initial_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","moves":[],"fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","side_to_move":"white","white":"entry-white","black":"entry-black","status":"running","clock":{"white":600.0,"black":600.0},"increment":0.0,"result":null,"reason":null,"barrier":0,"legal_moves":["g1h3","g1f3","b1c3","b1a3","h2h3","g2g3","f2f3","e2e3","d2d3","c2c3","b2b3","a2a3","h2h4","g2g4","f2f4","e2e4","d2d4","c2c4","b2b4","a2a4"]}
 ```
 
 | Field | Meaning |

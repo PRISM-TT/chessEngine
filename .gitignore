@@ -9,3 +9,11 @@ dist/
 reports/
 .env
 .env.*
+!.env.example
+*.key
+*.pem
+*.db
+*.sqlite
+*.sqlite3
+*.log
+.DS_Store

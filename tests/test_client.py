@@ -60,7 +60,7 @@ def test_unfinished_requests_are_cancelled_without_fallback(interrupt):
         inference.generate(
             POSITION, MESSAGES, cancel=cancel, timeout=0 if interrupt == "timeout" else 1
         )
-    assert "DELETE" in methods
+    assert ("DELETE" in methods) is (interrupt != "timeout")
 
 
 def test_stale_admission_race_is_cancelled_but_real_conflict_is_visible():
@@ -115,3 +115,22 @@ def test_generation_budget_includes_admission_latency():
             client.generate(position, [{"role": "user", "content": "move"}], timeout=0.01)
     assert "GET" not in calls
     assert "DELETE" in calls
+
+def test_stale_admission_before_notification_is_cancellation_without_error_log(caplog):
+    with client(lambda _: httpx.Response(409, json={"detail": "Stale observation"})) as inference:
+        with pytest.raises(Cancelled):
+            inference.generate(POSITION, MESSAGES, cancel=threading.Event())
+    assert not caplog.records
+
+
+def test_transport_poll_timeout_is_recoverable_and_cancels_request():
+    methods = []
+    def handler(request):
+        methods.append(request.method)
+        if request.method == "GET":
+            assert request.extensions["timeout"]["read"] <= 0.2
+            raise httpx.ReadTimeout("Delayed socket", request=request)
+        return httpx.Response(200, json={"status": "cancelled"})
+    with client(handler) as inference, pytest.raises(TimeoutError):
+        inference.wait("r", timeout=0.2)
+    assert methods == ["GET", "DELETE"]

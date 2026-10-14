@@ -34,6 +34,11 @@ ALLOWED_CONTROLS = {
     "decoding",
     "candidates",
     "reasoning_effort",
+    "reasoning_budget_tokens",
+    "response_format",
+    "tools",
+    "tool_choice",
+    "parallel_tool_calls",
 }
 
 
@@ -46,8 +51,12 @@ def initial(colour):
         "entry_id": "participant",
         "colour": colour,
         "harness_config": {"ponder": True},
-        "limits": {"message_bytes": 65536, "output_tokens": 128, "invalid_limit": 3},
-        "inference": {"transport": "http-unix", "path": "/v1/inference"},
+        "limits": {"message_bytes": 65536, "output_tokens": None, "context_tokens": 4096, "invalid_limit": 3},
+        "inference": {
+            "transport": "http-unix", "path": "/v1/inference",
+            "reasoning_efforts": ["none", "low", "medium", "high"],
+            "answer_token_reserve": 32,
+        },
     }
 
 
@@ -97,21 +106,48 @@ class MockGateway:
             raise ValueError("Stale observation or closed admission")
         if any(t["status"] in ("queued", "running") for t in self.traces.values()):
             raise ValueError("One outstanding request per agent")
-        if not body.get("messages") or not 0 < body.get("max_tokens", 64) <= 128:
+        max_tokens = body.get("max_tokens")
+        if not body.get("messages") or max_tokens is not None and (
+            type(max_tokens) is not int or max_tokens <= 0
+        ):
             raise ValueError("Invalid messages/output cap")
         board = chess.Board(body.get("target_fen") or self.board.fen())
         if not board.is_valid():
             raise ValueError("Invalid target FEN")
         candidates = body.get("candidates", [])
-        decoding = body.get("decoding", "uci")
+        decoding = body.get("decoding", "text")
         if (
-            decoding not in ("uci", "candidate_index")
+            decoding not in ("text", "uci", "candidate_index")
             or decoding == "candidate_index"
             and not candidates
         ):
             raise ValueError("Unsupported decoding/missing candidates")
         moves = sorted(m.uci() for m in board.legal_moves)
-        selected = candidates[0] if decoding == "candidate_index" else moves[0] if moves else None
+        if decoding == "text" and candidates:
+            raise ValueError("Candidates require move decoding")
+        if (decoding != "text" and not moves) or any(candidate not in moves for candidate in candidates):
+            raise ValueError("Candidates must be legal in a position with legal moves")
+        effort = body.get("reasoning_effort") or (
+            "high" if "reasoning_budget_tokens" in body and body["reasoning_budget_tokens"] != 0 else "none"
+        )
+        if effort not in ("none", "low", "medium", "high"):
+            raise ValueError("Unsupported reasoning effort")
+        budget = body.get("reasoning_budget_tokens")
+        if budget is not None and (
+            type(budget) is not int or budget < 0 or effort == "none" and budget
+        ):
+            raise ValueError("Invalid reasoning budget")
+        choices = candidates or moves
+        selected = choices[0] if decoding != "text" else None
+        output = "0" if decoding == "candidate_index" else json.dumps(selected) if selected else "Local mock response."
+        message = {"role": "assistant", "content": output}
+        if decoding == "text" and body.get("tools") and body.get("tool_choice") != "none" and not any(m["role"] == "tool" for m in body["messages"]):
+            output = ""
+            message = {"role": "assistant", "content": None, "tool_calls": [{
+                "id": "mock-tool-1", "type": "function", "function": {
+                    "name": body["tools"][0]["function"]["name"], "arguments": "{}",
+                },
+            }]}
         request_id = "request-" + secrets.token_hex(8)
         to_move = ("white" if self.board.turn else "black") == self.colour
         trace = {
@@ -125,9 +161,16 @@ class MockGateway:
             "barrier": self.barrier,
             "to_move": to_move,
             "model_id": "local-mock",
-            "output": "0" if decoding == "candidate_index" else selected or "",
+            "output": output,
+            "message": message,
+            "output_schema": (body.get("response_format") or {}).get("json_schema", {}).get("schema"),
+            "effective_reasoning_effort": "none" if budget == 0 else effort,
+            "effective_reasoning_budget_tokens": budget if budget is not None else -1 if effort != "none" else 0,
+            "reasoning_content": None,
             "selected_move": selected,
-            "finish_reason": "stop",
+            "selection_status": "valid" if selected else "not_applicable",
+            "selection_reason": "valid_selection" if selected else "general_inference",
+            "finish_reason": "tool_calls" if message.get("tool_calls") else "stop",
             "usage": {
                 "prompt_tokens": len(json.dumps(body["messages"]).split()),
                 "completion_tokens": 1,
@@ -191,7 +234,8 @@ def server_for(gateway, path):
                         )
                         # Pending traces never expose partial model output.
                         if method == "GET" and result["status"] != "completed":
-                            for key in ("output", "selected_move", "usage", "finish_reason"):
+                            for key in ("output", "message", "reasoning_content", "selected_move",
+                                        "selection_status", "selection_reason", "usage", "finish_reason"):
                                 result.pop(key, None)
                         status = 200
             except PermissionError as exc:

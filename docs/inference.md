@@ -19,29 +19,42 @@ that is not the official container interface.
 Its body is:
 
 ```json
-{"game_id":"game-1","attempt_id":"attempt-1","position_version":0,"messages":[{"role":"system","content":"Choose one chess move. Reply with a single UCI move."},{"role":"user","content":"Current FEN and any tool results here."}],"max_tokens":64,"temperature":0,"top_p":1,"stop":[],"seed":null,"target_fen":null,"decoding":"uci","candidates":[]}
+{"game_id":"game-1","attempt_id":"attempt-1","position_version":0,"messages":[{"role":"system","content":"Plan how to analyze this chess position."},{"role":"user","content":"Current FEN and any tool results here."}],"max_tokens":null,"temperature":0,"top_p":1,"stop":[],"seed":null,"target_fen":null,"decoding":"text","candidates":[],"response_format":null,"tools":null,"tool_choice":null,"parallel_tool_calls":null}
 ```
 
 The first four fields are required. Omitted controls have the defaults above.
 Identity fields come from the latest observation. Unsupported fields are rejected;
-there is no `model`, `adapter`, `stream`, `tools` or chat-completions route in the
+there is no `model`, `adapter`, `stream` or chat-completions route in the
 participant API. The captured entry determines model and adapter identity.
 
 | Control | Accepted values |
 |---|---|
-| `messages` | 1–64 messages; roles `system`, `user`, `assistant`; string content, at most 65,536 characters each |
-| `max_tokens` | Positive integer within initialization's output limit |
+| `messages` | 1–64 messages; roles `system`, `user`, `assistant`, `tool`; string content (at most 65,536 characters), or null for an assistant tool call |
+| `max_tokens` | Participant-chosen positive integer, or null/default for the remaining model context capacity |
 | `temperature` | Number between 0 and 2 inclusive |
 | `top_p` | Number greater than 0 and at most 1 |
 | `stop` | At most eight strings |
 | `seed` | Null or integer from 0 to 2³²−1 |
 | `target_fen` | Null for current board, or a valid hypothetical board FEN for pondering |
-| `decoding` | `uci` or `candidate_index` |
-| `candidates` | At most 256 strings; nonempty for candidate-index decoding |
-| `reasoning_effort` | Optional `none`, `low`, `medium`, or `high` for llama.cpp-backed entries |
+| `decoding` | `text` (default) for general calls, `uci` or `candidate_index` to record a final move selection; this does not constrain generation |
+| `candidates` | At most 256 legal UCI strings for move decoding; nonempty for candidate-index decoding |
+| `response_format` | Optional participant-supplied `text`, `json_object`, or `json_schema` response format; omitted/null means unconstrained |
+| `tools` | Optional array of function definitions with `name`, `description`, `parameters`, and optional `strict` |
+| `tool_choice` | Optional `auto`, `none`, `required`, or a named function choice |
+| `parallel_tool_calls` | Optional boolean forwarded to the backend |
+| `reasoning_effort` | Optional advanced `none`, `low`, `medium`, `high`; a direct budget enables native thinking without this field; llama.cpp only |
+| `reasoning_budget_tokens` | Direct nonnegative integer: positive enables thinking, zero disables it, explicit null enables unrestricted thinking; llama.cpp only |
+
+Check initialization's `inference.reasoning_efforts` before sending reasoning
+controls. Omit them when that list is empty or missing. A participant-chosen output cap includes
+thinking and the final answer. The organizer imposes no prompt, output or
+reasoning token ceiling. `limits.output_tokens` is null; `limits.context_tokens`
+reports the physical context window. The starter suggests 32 tokens of answer
+headroom, and the trace reports effective settings. See
+[structured moves and reasoning](reasoning.md) for defaults and model differences.
 
 The serialized request also has a byte cap. Prompt tokens and prompt-plus-output
-context must fit the organizer's published model-specific limits. Character or
+context must fit the model's physical context window. Character or
 word counts are not authoritative token counts. Backend token accounting enforces
 these limits. Stay conservative and do not send full growing history unnecessarily.
 One agent may have **one queued/running request** at a time. Normal queueing and
@@ -50,9 +63,9 @@ the same shared scheduler and limits.
 
 `GET /v1/inference/request-1` returns HTTP 200 with a trace. States are `queued`,
 `running`, `completed`, `failed`, `cancelled`. Poll at a reasonable interval
-(the starter uses 30 ms). Only a completed trace supplies accepted move evidence.
-A completed trace contains these relevant fields (additional timing fields may
-also be present):
+(the starter uses 30 ms). Only a completed final-move call supplies accepted move evidence.
+For a request with `decoding="uci"`, a completed trace contains these relevant
+fields (additional timing fields may also be present):
 
 ```json
 {"id":"request-1","status":"completed","game":"game-1","attempt":"attempt-1","entry":"entry-white","version":0,"target_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","barrier":0,"to_move":true,"model_id":"approved-model-id","output":"e2e4","selected_move":"e2e4","finish_reason":"stop","usage":{"prompt_tokens":80,"completion_tokens":4}}
@@ -70,25 +83,54 @@ with `{"status":"cancelled"}`. Repeated cancellation is safe. Completed traces
 are preserved; the delete acknowledgement does not rewrite their completed
 status. Read if you need to know the actual final status.
 
-## How the LLM selects a move
+## General inference and final moves
 
-In `uci` mode the gateway decodes one unambiguous lowercase UCI token from model
-text. A JSON object with a string `uci` field is also understood. Extra candidate
-moves in the text make selection ambiguous. Do not turn the model's scores or
-recommendations into a different final move in your code.
+The gateway does not construct a legal-move schema. General calls default to
+`decoding="text"` and accept arbitrary text, participant-defined structured output,
+and native function calls. Returned `trace["message"]` contains the assistant's
+content and any `tool_calls`; append it to your history, execute tools locally,
+and send each result with role `tool` and its `tool_call_id`. Repeat as needed.
+The gateway only generates requests for tools; your harness executes them.
+Tool support depends on the captured model and serving backend. Every call uses
+the same scheduler and consumes your clock on your turn.
 
-In `candidate_index` mode, submit your ordered `candidates` list, describe that
-ordering in the prompt, and ask for a single **zero-based integer**. The model's
-integer indexes the recorded list. The resulting `selected_move` must be legal
-for the actual position. This lets your custom tools propose options while the
-LLM makes the final choice. Missing, out-of-range or unparseable selections yield
-`selected_move:null`; there is no automatic legal fallback.
+The SDK starter visibly supplies `response_format` with a strict legal UCI enum
+for its final move. The optional helper implements that recommendation:
 
-The development gateway accepts `reasoning_effort` only for llama.cpp-backed
-entries. Other backends should omit it and use their configured serving behavior.
-The harness follows initialization's output-token limit; the requested allowance
-includes both reasoning and the final selection and does not guarantee that a
-selection is returned.
+```python
+trace = context.inference.generate_move(
+    context.position, messages,
+    cancel=context.cancel,
+    timeout=max(0.05, context.remaining_seconds - 0.5),
+)
+return Decision.from_trace(trace)
+```
+
+`generate_move()` builds `{"type": "string", "enum": legal_moves}` from the
+observation. An optional `candidates` list narrows it to that legal subset.
+For `decoding="candidate_index"`, supply an ordered, nonempty candidates list;
+the helper uses an integer enum from zero through `len(candidates)-1` instead.
+For a hypothetical `target_fen`, also supply `legal_moves` for that board;
+the organizer independently checks candidate legality in the target position.
+
+Custom agents can use `generate()` with their own format or omit structured output
+altogether. Set `decoding="uci"` or `"candidate_index"` on the final selection
+request so the organizer records its selected move for the action's request ID.
+General `text` calls are not interpreted as chess selections, even if analysis
+mentions UCI moves. Decoding metadata does not add a response schema.
+
+The gateway forwards the supplied response format. For llama.cpp with thinking
+disabled and no tools, it can compile a strict scalar enum into an equivalent
+JSON literal grammar. This generic backend adaptation uses only the participant's
+schema; it does not derive legal moves. Thinking-enabled calls keep the schema
+path, with native reasoning returned separately as private `reasoning_content`.
+
+In UCI mode, one unambiguous lowercase UCI token or a JSON object with a string
+`uci` field is understood. Moves inside native reasoning are excluded; multiple
+moves in final-answer text make selection ambiguous. In candidate-index mode,
+one zero-based integer indexes the recorded list. Completed move calls still
+undergo selection and legality checks. Missing, out-of-range or unparseable
+selections produce no usable move. There is no automatic legal fallback.
 
 ## Rejections and failures
 
@@ -96,7 +138,7 @@ HTTP 403 indicates credential/ownership errors. HTTP 409 covers stale versions,
 closed admission, one-outstanding-request conflicts and other semantic
 constraints. HTTP 422 is request-shape validation. Unknown request IDs currently return
 409; unknown routes return 404. HTTP 413 indicates an oversized raw HTTP body.
-The current gateway reports semantic request/output cap failures as 409;
+The current gateway reports semantic request failures as 409;
 tokenizer/context failures may appear in a terminal failed trace with
 `failure_kind:"invalid_input"`. Correct the input, subject to your clock.
 
@@ -108,4 +150,7 @@ Service failures trigger organizer recovery/suspension rather than an invented
 fallback move. On `cancelled`, stop using the request. On `failed`, inspect
 `reason` and `failure_kind`, keep logs on stderr, and respond to subsequent
 organizer lifecycle events. A waiting timeout in your agent does not stop the
-clock. The stock helper raises failures and leaves retry/correction policy to you.
+clock. The inference client raises failures; the provided runner retries local
+`TimeoutError` while the same own-turn observation remains current and has time.
+It discards expired off-turn pondering. Other exceptions remain visible. Custom
+runners must implement their own clock-bounded recovery.

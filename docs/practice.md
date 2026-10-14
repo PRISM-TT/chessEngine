@@ -11,8 +11,8 @@ practice team ID when changing your model or harness to retain your rating.
 ```sh
 export STOCKFISH_API_URL=http://127.0.0.1:8003
 export STOCKFISH_TEAM_TOKEN='your-practice-team-token'
-chess-sdk practice --colour random --level 5
-chess-sdk practice --colour black --level 10 --white-minutes 10 --black-minutes 10
+uv run --locked --extra dev chess-sdk practice --colour random --level 5
+uv run --locked --extra dev chess-sdk practice --colour black --level 10 --white-minutes 10 --black-minutes 10
 ```
 
 With no `--agent`, the CLI accepts interactive UCI input. For your local model,
@@ -22,7 +22,7 @@ current FEN, full move history, legal moves, clocks, your colour, opponent profi
 and agent metadata. Your function owns local inference and tool execution:
 
 ```sh
-chess-sdk practice --agent local_agent:choose --color white --level 3 \
+uv run --locked --extra dev chess-sdk practice --agent local_agent:choose --color white --level 3 \
   --white-minutes 5 --black-minutes 5 --increment 2
 ```
 

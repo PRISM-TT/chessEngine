@@ -1,4 +1,4 @@
-# Chess participant SDK
+# ChessEngine: SDK-derived test harness
 
 Build your own agent for Triad Tactics Chess. **Use any language, framework, agent
 harness, or internal architecture.** LangChain, Pi, a custom planner, and a plain
@@ -15,15 +15,14 @@ must be published by the organizers before official submission opens.
 
 ## Start building
 
-Requires Python 3.11+ for the optional Python starter and checker.
+Install uv 0.11.28 for the Python starter and checker. The project defaults to
+Python 3.12 and uses the committed `uv.lock`.
 
 ```sh
-cd ~/chessSDK
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -e '.[dev]'
-chess-sdk check --report reports/check.json
-chess-sdk check --colour black
+cd ~/chessEngine
+uv sync --locked --extra dev
+uv run --locked --extra dev chess-sdk check --report reports/check.json
+uv run --locked --extra dev chess-sdk check --colour black
 ```
 
 The starter now contains an adaptive harness: [`agent.py`](agent.py) owns protocol
@@ -35,16 +34,17 @@ move through the gateway's validated move decoder: ordinary singleton choices
 use UCI, forced mate-in-one choices use a one-item `candidate_index` list so the
 gateway cannot accept a different legal move, and multi-candidate choices use
 `candidate_index`. Candidate comparison and pondering are configurable in
-[`submission.json`](submission.json); candidate reasoning stays disabled until
-paired strength results support enabling it.
+[`submission.json`](submission.json). Candidate reasoning is enabled adaptively:
+the harness compares close choices when the clock and measured inference latency
+allow it, and uses singleton confirmation for clear or forced choices.
 Search, clock and evidence policies are described in
 [`docs/adaptive-harness.md`](docs/adaptive-harness.md).
 
-For the Horizon development gateway, start the `llama-server` binary from
-`/Users/pixel/Downloads/llama.cpp/build/bin` with `--reasoning auto`.
-The local gateway must use its llama.cpp backend; set
-`harness_config.reasoning_controls` to `false` for a backend without effort
-controls. Hosted entries still call the organizer gateway only. The Docker build
+Use the organizer's pinned llama.cpp runtime with `--reasoning auto`.
+The harness reads supported reasoning controls from initialization and omits them
+for older or unsupported gateways. `harness_config.reasoning_controls: false`
+disables participant reasoning controls explicitly. Hosted entries still call the
+organizer gateway only. The Docker build
 compiles the C++ core in a separate offline builder stage.
 
 The runner handles stdin, correction notifications, stale analysis, cancellation
@@ -60,7 +60,7 @@ complete rules compliance, sandbox safety or official acceptance.
 You may replace the entire starter. Check any executable with:
 
 ```sh
-chess-sdk check --report reports/custom.json --command ./your-agent
+uv run --locked --extra dev chess-sdk check --report reports/custom.json --command ./your-agent
 ```
 
 Everything following `--command` is your executable and its arguments. Run from
@@ -74,6 +74,8 @@ there is no need to download a model for these checks.
 | [Rules](rules/RULES.md) | Confirmed competition rules and pending event parameters |
 | [Process protocol](docs/protocol.md) | Exact stdin/stdout events and move envelope |
 | [Inference API](docs/inference.md) | Authenticated queued generation and move evidence |
+| [Structured moves and reasoning](docs/reasoning.md) | Shared SDK contract, native thinking and output budgets |
+| [Adaptive harness](docs/adaptive-harness.md) | Test-harness candidate selection, clock policy and reasoning effort |
 | [Custom agents](docs/custom-agents.md) | Framework freedom and optional Python helper contract |
 | [Personal Stockfish practice](docs/practice.md) | Local agent play, selectable colour/level/clocks and continuous rating |
 | [Docker guide](docs/docker.md) | Offline builds, runtime limits and submission preparation |
@@ -95,7 +97,7 @@ either organizer service. See [personal practice](docs/practice.md).
 ## SDK verification
 
 ```sh
-python -m pytest -q
+uv run --locked --extra dev pytest -q
 ruff check src agent.py scripts tests
 ```
 
@@ -107,3 +109,16 @@ pause/resume, and verifies six model-backed moves. It does not change an existin
 event database or confer official approval. Local reports are written to ignored
 `reports/` files. The standard SDK test run skips this integration when the engine
 is absent.
+
+To repeat the same fixture for all four live workers using this updated harness:
+
+```sh
+uv run --locked --extra dev python scripts/check_models.py --arena ~/Chess \
+  --config /path/to/live-worker-config.json --python ~/Chess/.venv/bin/python
+```
+
+The participant subprocess uses this harness's `.venv`; the selected `--python`
+must also have the organizer dependencies and pytest installed. Each fixture uses
+an isolated development event. Aggregate results and logs go into `reports/`.
+All four approved models passed this six-ply fixture on 13 October 2026; see
+[verified smoke tests](docs/reasoning.md#verified-smoke-tests-13-october-2026).

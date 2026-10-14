@@ -5,6 +5,6 @@
   "harness_config": {
     "ponder": true,
     "reasoning_controls": true,
-    "adaptive_candidate_reasoning": false
+    "adaptive_candidate_reasoning": true
   }
 }

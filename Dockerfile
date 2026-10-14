@@ -9,9 +9,13 @@ RUN g++ -std=c++17 -O3 -DNDEBUG -I /src/native/include \
 FROM python:3.12-slim-bookworm AS participant
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
 WORKDIR /app
+ARG TARGETARCH
+COPY vendor/uv/ /uv-tools/
+RUN python -c 'import pathlib,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); n=next(n for n in z.namelist() if n.endswith(".data/scripts/uv")); pathlib.Path("/usr/local/bin/uv").write_bytes(z.read(n))' "/uv-tools/uv-${TARGETARCH}.whl" \
+    && chmod 755 /usr/local/bin/uv && rm -rf /uv-tools
 COPY requirements.txt /app/requirements.txt
 COPY vendor/wheels/ /wheels/
-RUN python -m pip install --no-cache-dir --no-index --find-links=/wheels -r /app/requirements.txt \
+RUN uv pip install --system --offline --no-cache --no-index --find-links=/wheels -r /app/requirements.txt \
     && rm -rf /wheels
 COPY src/chess_sdk/ /app/chess_sdk/
 COPY agent.py /app/agent.py
@@ -26,7 +30,7 @@ FROM participant AS local-check
 USER 0:0
 COPY requirements-check.txt /app/requirements-check.txt
 COPY vendor/check-wheels/ /check-wheels/
-RUN python -m pip install --no-cache-dir --no-index --find-links=/check-wheels -r /app/requirements-check.txt \
+RUN uv pip install --system --offline --no-cache --no-index --find-links=/check-wheels -r /app/requirements-check.txt \
     && rm -rf /check-wheels
 USER 65532:65532
 ENTRYPOINT ["python", "-m", "chess_sdk", "check"]

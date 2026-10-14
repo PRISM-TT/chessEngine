@@ -13,8 +13,8 @@ the README. Put runtime dependencies in `requirements.txt`, then prepare Linux
 wheels while you have Internet access:
 
 ```sh
-python scripts/prepare_wheels.py
-python scripts/prepare_wheels.py --check
+uv run --locked --extra dev python scripts/prepare_wheels.py
+uv run --locked --extra dev python scripts/prepare_wheels.py --check
 ```
 
 The first command downloads Python 3.12 Linux x86-64 wheels to `vendor/wheels`.
@@ -143,3 +143,11 @@ An optional-adapter manifest has the same contract (use an actual published mode
 
 Keep the adapter files in that committed directory; the participant harness does
 not choose a serving alias or load the adapter during evaluation.
+
+The committed `uv.lock` is the dependency source of truth. Change Python
+dependencies with `uv add`, then prepare wheels again. This exports exact runtime
+pins, verifies downloaded wheel/source hashes against the lockfile, builds pure
+source packages with uv, and vendors pinned uv binaries for ARM64 and AMD64.
+Docker installs from that captured wheelhouse using `uv pip install --offline`;
+no installer or dependency is fetched during the build. Python remains the
+container entrypoint, so the protocol does not depend on invoking a package manager.

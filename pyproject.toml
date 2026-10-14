@@ -23,3 +23,10 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "I", "B"]
 ignore = ["E501"]
+
+[dependency-groups]
+check = ["chess==1.11.2"]
+docker = ["uv==0.11.28"]
+
+[tool.uv]
+required-version = "==0.11.28"
