@@ -67,6 +67,29 @@ Everything following `--command` is your executable and its arguments. Run from
 the directory your agent expects. The checker supplies the socket and credential;
 there is no need to download a model for these checks.
 
+## Choose an approved model
+
+Set `model_id` in [`submission.json`](submission.json) to one of these IDs.
+Only the **Q4_K_M** GGUF variant is allowed. The starter defaults to `qwen`.
+
+| `model_id` | Allowed model |
+|---|---|
+| `horizon` | [K2-Horizon-3.7B (Q4_K_M)](https://huggingface.co/NANI-Nithin/K2-Horizon-3.7B-GGUF) |
+| `qwen` | [Qwen3.8-4B-Distill (Q4_K_M)](https://huggingface.co/empero-ai/Qwen3.8-4B-Distill-GGUF) |
+| `nemotron` | [NVIDIA Nemotron-3-Nano-4B (Q4_K_M)](https://huggingface.co/lmstudio-community/NVIDIA-Nemotron-3-Nano-4B-GGUF) |
+| `gemma` | [Gemma-4-E4B-it (Q4_K_M)](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF) |
+
+[`rules/approved-models.json`](rules/approved-models.json) records the exact
+GGUF filenames, repository revisions, SHA-256 hashes and pinned download links
+used in the RunPod rehearsals. These are GGUF serving identities; they do not
+identify a compatible original checkpoint for LoRA training.
+
+Your hosted container does not download or load these models. The organizer
+runs a separate inference process for each player and game attempt; you call
+it through the scoped local inference API. Local practice may use the pinned
+downloads. Keep `adapter: null` until per-base adapter compatibility and training
+checkpoint revisions are published.
+
 ## Interface and submission
 
 | Read | Purpose |
@@ -82,12 +105,12 @@ there is no need to download a model for these checks.
 | [JSON Schema](src/chess_sdk/schemas/chess-v1.json) | Machine-readable protocol definitions |
 | [Development settings](rules/development.json) | Provisional values matching the organizer engine |
 
-The [`Dockerfile`](Dockerfile) is editable. Keep dependencies in
-[`requirements.txt`](requirements.txt), prepare the vendored wheels, and build
+The [`Dockerfile`](Dockerfile) is editable. Declare dependencies with `uv add PACKAGE` in
+[`pyproject.toml`](pyproject.toml), prepare the vendored wheels, and build
 with networking disabled. See the Docker guide for the complete sequence.
 [`submission.json`](submission.json) records your selected approved model,
-optional adapter directory and harness configuration. Replace its model ID with
-an organizer-published ID before submitting your repository and exact commit.
+optional adapter directory and harness configuration. Select one of the IDs
+above before submitting your repository and exact commit.
 
 There is one editable starter and no separate example collection. The organizer
 engine lives in `~/Chess`, and the personal Stockfish/rating service lives in
@@ -98,7 +121,7 @@ either organizer service. See [personal practice](docs/practice.md).
 
 ```sh
 uv run --locked --extra dev pytest -q
-ruff check src agent.py scripts tests
+uv run --locked --extra dev ruff check src agent.py scripts tests
 ```
 
 The optional `tests/test_evaluator.py` integration requires the separate organizer

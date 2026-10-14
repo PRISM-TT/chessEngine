@@ -10,14 +10,16 @@ an announcement that official registration or submissions are open.
 
 - Teams have one to five participants. The 24-hour development window is shared
   across Bluff, UNO and Chess. Development and adapter training use your hardware.
-- Choose an organizer-approved base checkpoint. Its weights remain frozen and
+- Choose one of the [four allowed GGUF bases](approved-models.json). Its weights remain frozen and
   official serving uses INT4. An adapter is optional. Submitted LoRA rank is 31;
   organizers must publish tensor shapes, dtype and byte cap before official use.
 - Supervised fine-tuning and reinforcement learning of the adapter are allowed.
   You choose your datasets. Stockfish may supply training labels or rewards.
 - Submit your harness source, Dockerfile, manifest and optional adapter. Your
-  container calls the organizer's shared inference gateway; the organizer loads
-  your frozen approved base and adapter. Do not bundle an alternative model server
+  container calls the organizer's local inference gateway. RunPod loads
+  your frozen approved base and optional adapter into your own inference process
+  for each game attempt; same-model opponents receive separate processes.
+  Do not bundle an alternative model server
   or select another base in an inference request.
 - Use any language or framework. You may write tactical search, planning, memory,
   retrieval and other custom tools, and use general chess rules libraries.
@@ -78,8 +80,11 @@ reset; its loser is runner-up even if that is their first bracket loss.
 Exactly one hosted practice tournament is planned during development. It provides
 feedback to the respective teams and does not determine final seeds. Final seeds
 are randomized using a published seed. The organizer may adjust concurrent match
-capacity; the shared scheduler batches compatible requests and admits teams
-fairly. There is one A40 with 48 GB VRAM in the planned official deployment.
+capacity. Both player processes are allocated, loaded and warmed before clocks
+start. The default is two concurrent matches, using four independent processes
+on one RunPod Pod with configurable GPUs. If the measured GPU profile cannot
+admit both players, the match waits before its clocks start. Both processes are
+destroyed after the attempt.
 Final evaluation has a flexible completion window.
 
 Personal Stockfish practice and continuous team ratings are implemented in the

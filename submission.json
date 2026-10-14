@@ -1,6 +1,6 @@
 {
   "protocol": "chess.v1",
-  "model_id": "REPLACE_WITH_APPROVED_MODEL_ID",
+  "model_id": "qwen",
   "adapter": null,
   "harness_config": {
     "ponder": true,

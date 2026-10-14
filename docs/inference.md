@@ -59,7 +59,8 @@ word counts are not authoritative token counts. Backend token accounting enforce
 these limits. Stay conservative and do not send full growing history unnecessarily.
 One agent may have **one queued/running request** at a time. Normal queueing and
 model computation consume your clock when it is your turn. Off-turn requests use
-the same shared scheduler and limits.
+the same player-specific process, generation slot and limits. Each active
+player has an independent RunPod process, including same-model opponents.
 
 `GET /v1/inference/request-1` returns HTTP 200 with a trace. States are `queued`,
 `running`, `completed`, `failed`, `cancelled`. Poll at a reasonable interval

@@ -112,7 +112,8 @@ reasoning or grammar behavior.
 **There is no organizer-imposed prompt, output or reasoning token ceiling.**
 Initialization advertises `limits.output_tokens: null` and the model's
 `limits.context_tokens`. Participants choose how much to reason. The game clock,
-model context window, transport byte caps and shared scheduler still apply.
+model context window, transport byte caps and your player's single generation
+slot still apply.
 A request with an explicit `max_tokens` must fit the remaining model context.
 Without one, generation can use that remaining capacity. A positive thinking
 budget with `reasoning_effort="none"` is rejected as contradictory input.
@@ -173,7 +174,7 @@ return Decision.from_trace(trace)
 ```
 
 Use this explicit example when the gateway advertises reasoning controls. Leave time for delivering the move. Queueing and thinking consume
-your chess clock on your turn; pondering uses the shared inference scheduler.
+your chess clock on your turn; pondering uses your dedicated inference process and generation slot.
 
 ## Differences between the four models
 

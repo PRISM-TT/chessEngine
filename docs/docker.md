@@ -9,8 +9,9 @@ boundary you must preserve.
 ## Prepare the Python starter
 
 From the repository root, install your development dependencies as described in
-the README. Put runtime dependencies in `requirements.txt`, then prepare Linux
-wheels while you have Internet access:
+the README. Declare runtime dependencies with `uv add PACKAGE`, then prepare
+Linux wheels while you have Internet access. The preparation command exports
+`requirements.txt` from `uv.lock`; do not edit that generated file directly:
 
 ```sh
 uv run --locked --extra dev python scripts/prepare_wheels.py
@@ -95,8 +96,11 @@ The organizer mounts only the scoped inference socket directory read-only at
 `/run/inference` and injects `CHESS_INFERENCE_SOCKET` and
 `CHESS_INFERENCE_TOKEN`. Connecting to the socket remains possible through that
 mount. No GPU, base model weights, Docker socket, organizer database, practice
-service or other team's files are available. LLM execution happens in the shared
-organizer service. Do not attempt to start Ollama or download a checkpoint inside
+service or other team's files are available. LLM execution happens on RunPod in a separate process for your player
+for each game attempt, with your selected base and optional adapter. Even
+same-model opponents have separate processes; model files may be cached on disk.
+The organizer forwards requests through SSH and does not expose its credentials
+to your container. Do not attempt to start Ollama or download a checkpoint inside
 your evaluation container.
 
 During suspension the entire container is paused, including tool subprocesses.
@@ -105,7 +109,8 @@ it is unpaused. Keep stdin responsive, cancel stale jobs and stop on shutdown.
 
 ## Capture your submission
 
-Set `model_id` in `submission.json` to an approved organizer ID. Keep `adapter:null`
+Set `model_id` in `submission.json` to `horizon`, `qwen`, `nemotron`, or `gemma`
+from [the approved model catalog](../rules/approved-models.json). Keep `adapter:null`
 for an unadapted entry, or set it to a captured repository directory such as
 `assets/adapter`. The organizer validates and serves that adapter; your agent
 need not load it. `harness_config` contains your own JSON configuration and is
@@ -135,7 +140,7 @@ An optional-adapter manifest has the same contract (use an actual published mode
 ```json
 {
   "protocol": "chess.v1",
-  "model_id": "REPLACE_WITH_APPROVED_MODEL_ID",
+  "model_id": "qwen",
   "adapter": "assets/adapter",
   "harness_config": {"ponder": false}
 }
