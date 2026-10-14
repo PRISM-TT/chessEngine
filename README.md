@@ -100,7 +100,7 @@ checkpoint revisions are published.
 | [Structured moves and reasoning](docs/reasoning.md) | Shared SDK contract, native thinking and output budgets |
 | [Adaptive harness](docs/adaptive-harness.md) | Test-harness candidate selection, clock policy and reasoning effort |
 | [Custom agents](docs/custom-agents.md) | Framework freedom and optional Python helper contract |
-| [Personal Stockfish practice](docs/practice.md) | Local agent play, selectable colour/level/clocks and continuous rating |
+| [Personal Stockfish practice](docs/practice.md) | Local GGUF or custom agent play, selectable colour/engine level/clocks |
 | [Docker guide](docs/docker.md) | Offline builds, runtime limits and submission preparation |
 | [JSON Schema](src/chess_sdk/schemas/chess-v1.json) | Machine-readable protocol definitions |
 | [Development settings](rules/development.json) | Provisional values matching the organizer engine |
@@ -113,9 +113,9 @@ optional adapter directory and harness configuration. Select one of the IDs
 above before submitting your repository and exact commit.
 
 There is one editable starter and no separate example collection. The organizer
-engine lives in `~/Chess`, and the personal Stockfish/rating service lives in
-`~/stockfishAPI`. This SDK includes a practice client and CLI; it does not run
-either organizer service. See [personal practice](docs/practice.md).
+engine lives in `~/Chess`, and the personal Stockfish practice service lives in
+`~/triad-tactics-stockfish-practice`. This SDK includes a practice client and
+CLI; it does not run the Stockfish service. See [personal practice](docs/practice.md).
 
 ## SDK verification
 

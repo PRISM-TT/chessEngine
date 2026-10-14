@@ -1,12 +1,11 @@
 # Personal Stockfish practice
 
-This runs on your own computer, with your own local agent/model. Its results and
-internal team rating are separate from hosted practice/final tournaments. Hosted
-containers cannot access the Stockfish service.
+This runs on your own computer, with your own local agent/model. Its results are
+separate from hosted practice/final tournaments. Hosted containers cannot access
+the Stockfish service.
 
 The organizer issues a **practice** team token. Hosted Chess credentials do not
-work here. The organizer can register the same team ID in both services; keep one
-practice team ID when changing your model or harness to retain your rating.
+work here.
 
 ```sh
 export STOCKFISH_API_URL=http://127.0.0.1:8003
@@ -26,15 +25,33 @@ uv run --locked --extra dev chess-sdk practice --agent local_agent:choose --colo
   --white-minutes 5 --black-minutes 5 --increment 2
 ```
 
+For an already-downloaded GGUF, pass its path with `--model`. The practice CLI
+starts a local `llama-server`, constrains the final response to the legal UCI
+moves, and shuts the server down when the game ends. Install/build llama.cpp
+separately, then make `llama-server` available on `PATH`, set `LLAMA_SERVER`, or
+pass `--llama-server /path/to/llama-server`. The default uses 99 GPU layers and
+4096 context tokens; `--gpu-layers 0` selects CPU inference. Reasoning runs at low
+effort with a 96-token thinking budget and a 512-token total output cap.
+
+```sh
+uv run --locked --extra dev chess-sdk practice \
+  --model ~/Downloads/K2-Horizon-3.7B-Q4_K_M.gguf \
+  --colour white --level 1 --white-minutes 10 --black-minutes 10
+```
+
+Generation time counts against your practice clock. The local GGUF path is not
+sent to the practice server; only the model filename is recorded in the session.
+
 This callback differs from the hosted starter's `agent:choose(context)`, which
-returns a `Decision` backed by organizer inference. Do not pass the hosted
-starter to `practice`; write a local-model callback instead. No Stockfish or
-organizer model runs inside your practice callback.
+returns a `Decision` backed by organizer inference. Use `--model` or write a
+local-model callback for practice; the hosted starter is not a practice agent.
 
 Default clocks are **600 seconds per side with zero increment**, and the default
-colour is random. API levels 1–10 map to Stockfish native Skill Levels
-`0, 2, 4, 7, 9, 11, 13, 16, 18, 20`. Level 10 disables skill weakening within the
-service's bounded search budget; it does not imply an unlimited engine search.
+colour is random. API levels 1–10 select search-depth and thinking-time budgets;
+they are not Stockfish Skill Levels or Elo ratings. See the practice server's
+`/docs` for its current profile values. Even the lowest Stockfish preset can be
+much stronger at chess than a local LLM, so level 1 is not necessarily a balanced
+matchup.
 
 For any framework or language, use the HTTP endpoints in the service's `/docs`.
 The optional Python client is:
@@ -54,23 +71,21 @@ with PracticeClient() as api:
         game = reply["session"]
         if not reply["accepted"]:
             print(reply["reason"])  # correct the move; your clock keeps running
-    print(game["result"], game["rating_update"])
+    print(game["result"])
     print(api.pgn(game["id"]))
     print(api.history())
 ```
 
 Save the session ID printed at startup. `chess-sdk practice --session SESSION_ID`
 reconnects without creating a game. Disconnecting or closing the CLI does not
-pause the clock or resign; `api.resign(game)` explicitly resigns. `cancel` is
-unrated only before any accepted move. A Black session queues the engine's first
-move immediately, so that cancellation window can be very brief.
+pause the clock or resign; `api.resign(game)` explicitly resigns. A Black session
+queues the engine's first move immediately, so cancellation before the first
+accepted move may only be available briefly.
 
 Create and action requests carry stable IDs; the client preserves them when
 retrying a lost HTTP response. Replaying an action returns the original
 acknowledgement plus the current session snapshot. Poll the session for an engine
 reply; do not submit the previous move again under a fresh ID.
 
-Practice ratings are provisional internal Elo-style scores, initially 1200 with
-K=32 and provisional opponent anchors. They are not calibrated human/FIDE Elo
-estimates. Agent labels are self-reported and changing them never resets the
-team's rating. Engine failures and service restarts are unrated invalid attempts.
+This practice service does not calculate ratings. Engine failures mark a game
+invalid, and a service restart clears in-memory sessions and history.

@@ -24,9 +24,20 @@ def main():
     )
     practice.add_argument("--url", default=None)
     practice.add_argument("--session", help="Reconnect to an existing session")
-    practice.add_argument(
+    practice_agent = practice.add_mutually_exclusive_group()
+    practice_agent.add_argument(
         "--agent", help="MODULE:CALLABLE taking a session and returning a UCI move"
     )
+    practice_agent.add_argument(
+        "--model", help="Local GGUF path; run it with llama.cpp for each practice move"
+    )
+    practice.add_argument(
+        "--llama-server", help="llama-server executable (defaults to PATH or LLAMA_SERVER)"
+    )
+    practice.add_argument(
+        "--gpu-layers", type=int, default=99, help="llama.cpp GPU layers (0 for CPU)"
+    )
+    practice.add_argument("--context-size", type=int, default=4096)
     practice.add_argument(
         "--colour", "--color", choices=["white", "black", "random"], default="random"
     )

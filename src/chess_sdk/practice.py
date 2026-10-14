@@ -3,6 +3,7 @@
 import os
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -117,9 +118,24 @@ class PracticeClient:
 
 
 def run_practice(args):
-    from .runner import load_agent
+    if args.model:
+        from .local_llm import LlamaCppAgent
 
-    choose = load_agent(args.agent) if args.agent else None
+        with LlamaCppAgent(
+            args.model,
+            server_path=args.llama_server,
+            gpu_layers=args.gpu_layers,
+            context_size=args.context_size,
+        ) as choose:
+            _run_practice(args, choose)
+    else:
+        from .runner import load_agent
+
+        choose = load_agent(args.agent) if args.agent else None
+        _run_practice(args, choose)
+
+
+def _run_practice(args, choose):
     with PracticeClient(url=args.url) as client:
         session = (
             client.read(args.session)
@@ -130,7 +146,10 @@ def run_practice(args):
                 white_seconds=args.white_minutes * 60,
                 black_seconds=args.black_minutes * 60,
                 increment=args.increment,
-                agent={"harness": args.agent or "interactive"},
+                agent={
+                    "model": Path(args.model).name if args.model else "interactive",
+                    "harness": args.agent or ("llama.cpp" if args.model else "chess-sdk-practice"),
+                },
             )
         )
         print(
